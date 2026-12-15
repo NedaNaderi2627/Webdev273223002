@@ -3,7 +3,10 @@ import {
   listBookingsByWorkstationAndDate,
   findBookingById,
   deleteBookingById,
+  countBookingsForCourseSlot,
 } from '../data/bookings.js';
+
+export const DEFAULT_COURSE_CAPACITY = 15;
 
 export class BookingConflictError extends Error {
   constructor(message = 'Time slot is already booked') {
@@ -12,7 +15,6 @@ export class BookingConflictError extends Error {
     this.status = 409;
   }
 }
-
 
 export class NotOwnerError extends Error {
   constructor(message = 'Unauthorized to cancel this booking') {
@@ -34,7 +36,15 @@ function hasTimeOverlap(startA, endA, startB, endB) {
   return startA < endB && endA > startB;
 }
 
-export function createBooking({ userId, workstationId, date, startTime, endTime }) {
+export function createBooking({
+  userId,
+  workstationId,
+  date,
+  startTime,
+  endTime,
+  courseName = 'General Lab',
+  capacity = DEFAULT_COURSE_CAPACITY,
+}) {
   const existing = listBookingsByWorkstationAndDate(workstationId, date);
   const conflict = existing.some((row) =>
     hasTimeOverlap(startTime, endTime, row.start_time, row.end_time)
@@ -44,8 +54,26 @@ export function createBooking({ userId, workstationId, date, startTime, endTime 
     throw new BookingConflictError();
   }
 
+  const bookedForCourseSlot = countBookingsForCourseSlot({
+    courseName,
+    workstationId,
+    date,
+    startTime,
+    endTime,
+  });
+
+  if (bookedForCourseSlot >= capacity) {
+    throw new BookingConflictError(`No spots left for ${courseName} (${startTime}-${endTime}). Max is ${capacity}.`);
+  }
+
   try {
-    return insertBooking({ userId, workstationId, date, startTime, endTime });
+    const created = insertBooking({ userId, workstationId, date, startTime, endTime, courseName });
+    const remainingSpots = Math.max(0, capacity - (bookedForCourseSlot + 1));
+    return {
+      ...created,
+      capacity,
+      remainingSpots,
+    };
   } catch (error) {
     if (error.message && error.message.includes('UNIQUE constraint failed')) {
       throw new BookingConflictError();

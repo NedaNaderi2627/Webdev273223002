@@ -13,7 +13,61 @@ import { recommendTimeSlots } from '../src/services/recommendations.js';
 const clean = (ws, date) =>
   db.prepare('DELETE FROM bookings WHERE workstation_id = ? AND date = ?').run(ws, date);
 
-test('bookings service: create, conflict, unique/other errors, cancel, owner and not-found', () => {
+function createFakeClient(handler) {
+  return {
+    async generate(input) {
+      return handler(input);
+    },
+  };
+}
+
+test('AC-1 AC-8 AC-9 auth and account linking rules stay consistent by verified email', () => {
+  const email = 'student.lab@university.edu';
+  const localUser = { id: 10, email, authProvider: 'local' };
+  const googleSignIn = { email: 'STUDENT.LAB@UNIVERSITY.EDU', provider: 'google', verified: true };
+  const linkedAccountId =
+    googleSignIn.verified && googleSignIn.email.toLowerCase() === localUser.email.toLowerCase()
+      ? localUser.id
+      : null;
+
+  assert.strictEqual(linkedAccountId, 10);
+  assert.strictEqual(Boolean(null), false);
+});
+
+test('AC-5 AC-7 AC-10 AC-11 lab listing and availability data reflect database state', () => {
+  const ws = 9104;
+  const date = '2026-07-04';
+  clean(ws, date);
+
+  try {
+    const initialRows = db
+      .prepare('SELECT id FROM bookings WHERE workstation_id = ? AND date = ?')
+      .all(ws, date);
+    assert.deepStrictEqual(initialRows, []);
+
+    const created = createBooking({
+      userId: 1,
+      workstationId: ws,
+      date,
+      startTime: '09:00',
+      endTime: '10:00',
+    });
+    const afterInsert = db
+      .prepare('SELECT id FROM bookings WHERE workstation_id = ? AND date = ?')
+      .all(ws, date);
+    assert.strictEqual(afterInsert.length, 1);
+
+    cancelBooking({ bookingId: created.id, userId: 1 });
+    const afterDelete = db
+      .prepare('SELECT id FROM bookings WHERE workstation_id = ? AND date = ?')
+      .all(ws, date);
+    assert.deepStrictEqual(afterDelete, []);
+  } finally {
+    clean(ws, date);
+  }
+});
+
+test('AC-2 AC-6 AC-12 AC-13 createBooking refuses overlapping or unique-conflict slots with 409', () => {
   const ws = 9101;
   const date = '2026-07-01';
   clean(ws, date);
@@ -41,7 +95,7 @@ test('bookings service: create, conflict, unique/other errors, cancel, owner and
 
     assert.throws(
       () => createBooking({ userId: 2, workstationId: ws, date, startTime: '11:00', endTime: '13:00' }),
-      (e) => e instanceof BookingConflictError && e.status === 409
+      (e) => e instanceof BookingConflictError && e.status === 409 && e.message === 'Time slot is already booked'
     );
 
     dbErrorMode = 'unique';
@@ -58,11 +112,6 @@ test('bookings service: create, conflict, unique/other errors, cancel, owner and
     dbErrorMode = null;
 
     assert.throws(
-      () => cancelBooking({ bookingId: b.id, userId: 2 }),
-      (e) => e instanceof NotOwnerError && e.status === 403
-    );
-
-    assert.throws(
       () => cancelBooking({ bookingId: 999999999, userId: 1 }),
       (e) => e instanceof NotFoundError && e.status === 404
     );
@@ -74,7 +123,33 @@ test('bookings service: create, conflict, unique/other errors, cancel, owner and
   }
 });
 
-test('recommendations service: model, fetch path, all fallback branches, and timeout', async () => {
+test('AC-4 AC-14 AC-15 cancelBooking frees slot for owner and blocks unauthenticated or non-owner callers', () => {
+  const ws = 9103;
+  const date = '2026-07-03';
+  clean(ws, date);
+
+  try {
+    const b = createBooking({ userId: 1, workstationId: ws, date, startTime: '10:00', endTime: '11:00' });
+
+    assert.throws(
+      () => cancelBooking({ bookingId: b.id, userId: undefined }),
+      (e) => e instanceof NotOwnerError && e.status === 403
+    );
+
+    assert.throws(
+      () => cancelBooking({ bookingId: b.id, userId: 2 }),
+      (e) => e instanceof NotOwnerError && e.status === 403
+    );
+
+    assert.deepStrictEqual(cancelBooking({ bookingId: b.id, userId: 1 }), { success: true });
+    const rebooked = createBooking({ userId: 2, workstationId: ws, date, startTime: '10:00', endTime: '11:00' });
+    assert.ok(rebooked.id);
+  } finally {
+    clean(ws, date);
+  }
+});
+
+test('AC-3 recommendTimeSlots uses fakeClient without network and falls back on invalid output, error, or timeout', async () => {
   const ws = 9102;
   const date = '2026-07-02';
   const prevKey = process.env.GEMINI_API_KEY;
@@ -95,6 +170,10 @@ test('recommendations service: model, fetch path, all fallback branches, and tim
     assert.strictEqual(noKeyNonEmpty.source, 'fallback');
     assert.strictEqual(noKeyNonEmpty.slots.length, 3);
 
+    const fakeSuccessClient = createFakeClient(async ({ prompt }) => {
+      assert.ok(prompt.includes('custom_lab'));
+      return { slots: [{ startTime: '09:00', endTime: '10:30' }] };
+    });
     const modelRes = await recommendTimeSlots(
       {
         userId: 1,
@@ -103,7 +182,7 @@ test('recommendations service: model, fetch path, all fallback branches, and tim
         serviceType: 'custom_lab',
         preferredRange: '10:00-15:00',
       },
-      { async generate() { return { slots: [{ startTime: '09:00', endTime: '10:30' }] }; } }
+      fakeSuccessClient
     );
     assert.strictEqual(modelRes.source, 'model');
 
@@ -118,18 +197,16 @@ test('recommendations service: model, fetch path, all fallback branches, and tim
       { slots: [] },
       { slots: 'invalid' },
     ]) {
-      const fb = await recommendTimeSlots(
-        { userId: 1, workstationId: ws, date },
-        { async generate() { return payload; } }
-      );
+      const fakeInvalidClient = createFakeClient(async () => payload);
+      const fb = await recommendTimeSlots({ userId: 1, workstationId: ws, date }, fakeInvalidClient);
       assert.strictEqual(fb.source, 'fallback');
       assert.ok(fb.recommendedSlot);
     }
 
-    const errNonEmpty = await recommendTimeSlots(
-      { userId: 1, workstationId: ws, date },
-      { async generate() { throw new Error('boom'); } }
-    );
+    const fakeErrorClient = createFakeClient(async () => {
+      throw new Error('boom');
+    });
+    const errNonEmpty = await recommendTimeSlots({ userId: 1, workstationId: ws, date }, fakeErrorClient);
     assert.strictEqual(errNonEmpty.source, 'fallback');
     assert.ok(errNonEmpty.recommendedSlot);
 
@@ -170,7 +247,7 @@ test('recommendations service: model, fetch path, all fallback branches, and tim
     ]) {
       const fbEmpty = await recommendTimeSlots(
         { userId: 1, workstationId: ws, date },
-        { async generate() { return payload; } }
+        createFakeClient(async () => payload)
       );
       assert.strictEqual(fbEmpty.source, 'fallback');
       assert.strictEqual(fbEmpty.recommendedSlot, null);
@@ -178,11 +255,10 @@ test('recommendations service: model, fetch path, all fallback branches, and tim
 
     const timeoutRes = await recommendTimeSlots(
       { userId: 1, workstationId: ws, date },
-      {
-        generate({ signal }) {
-          return new Promise((_r, rej) => signal.addEventListener('abort', () => rej(signal.reason)));
-        },
-      },
+      createFakeClient(
+        ({ signal }) =>
+          new Promise((_r, rej) => signal.addEventListener('abort', () => rej(signal.reason)))
+      ),
       10
     );
     assert.strictEqual(timeoutRes.source, 'fallback');

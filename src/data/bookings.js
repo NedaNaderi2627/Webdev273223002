@@ -61,3 +61,25 @@ export function findBookingById(bookingId) {
 export function deleteBookingById(bookingId) {
   return db.prepare('DELETE FROM bookings WHERE id = ?').run(bookingId);
 }
+
+export function countBookingsForCourseSlot({ courseName, workstationId, date, startTime, endTime }) {
+  if (courseName && courseName !== 'General Lab') {
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS count
+         FROM bookings
+         WHERE course_name = ? AND date = ? AND start_time = ? AND end_time = ?`
+      )
+      .get(courseName, date, startTime, endTime);
+    return Number(row?.count ?? 0);
+  }
+
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS count
+       FROM bookings
+       WHERE workstation_id = ? AND date = ? AND start_time = ? AND end_time = ?`
+    )
+    .get(workstationId, date, startTime, endTime);
+  return Number(row?.count ?? 0);
+}
