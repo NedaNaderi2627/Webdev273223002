@@ -10,21 +10,14 @@ export function listCourses() {
     .all();
 }
 
-export function insertBooking({ userId, workstationId, date, startTime, endTime, courseName = 'General Lab' }) {
-  const stmt = db.prepare(`
-    INSERT INTO bookings (user_id, workstation_id, course_name, date, start_time, end_time)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `);
-  const result = stmt.run(userId, workstationId, courseName, date, startTime, endTime);
-  return {
-    id: result.lastInsertRowid,
-    userId,
-    workstationId,
-    courseName,
-    date,
-    startTime,
-    endTime,
-  };
+export function listAllBookings() {
+  return db
+    .prepare(
+      `SELECT id, user_id, workstation_id, course_name, date, start_time, end_time
+       FROM bookings
+       ORDER BY id DESC`
+    )
+    .all();
 }
 
 export function listBookingsByWorkstationAndDate(workstationId, date) {
@@ -38,48 +31,60 @@ export function listBookingsByWorkstationAndDate(workstationId, date) {
     .all(workstationId, date);
 }
 
-export function listAllBookings() {
-  return db
-    .prepare(
-      `SELECT id, user_id, workstation_id, course_name, date, start_time, end_time
-       FROM bookings
-       ORDER BY date ASC, start_time ASC, id DESC`
-    )
-    .all();
-}
-
-export function findBookingById(bookingId) {
-  return db
-    .prepare(
-      `SELECT id, user_id, workstation_id, course_name, date, start_time, end_time
-       FROM bookings
-       WHERE id = ?`
-    )
-    .get(bookingId);
-}
-
-export function deleteBookingById(bookingId) {
-  return db.prepare('DELETE FROM bookings WHERE id = ?').run(bookingId);
-}
-
-export function countBookingsForCourseSlot({ courseName, workstationId, date, startTime, endTime }) {
-  if (courseName && courseName !== 'General Lab') {
-    const row = db
-      .prepare(
-        `SELECT COUNT(*) AS count
-         FROM bookings
-         WHERE course_name = ? AND date = ? AND start_time = ? AND end_time = ?`
-      )
-      .get(courseName, date, startTime, endTime);
-    return Number(row?.count ?? 0);
-  }
-
+export function countBookingsForCourseSlot({ courseName, date, startTime, endTime }) {
   const row = db
     .prepare(
       `SELECT COUNT(*) AS count
        FROM bookings
-       WHERE workstation_id = ? AND date = ? AND start_time = ? AND end_time = ?`
+       WHERE course_name = ? AND date = ? AND start_time = ? AND end_time = ?`
     )
-    .get(workstationId, date, startTime, endTime);
+    .get(courseName, date, startTime, endTime);
   return Number(row?.count ?? 0);
 }
+
+export function hasUserBookingInSlot({ userId, courseName = 'General Lab', date, startTime, endTime }) {
+  if (!userId || !courseName || courseName === 'General Lab') {
+    return false;
+  }
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS count
+       FROM bookings
+       WHERE user_id = ? AND course_name = ? AND date = ? AND start_time < ? AND end_time > ?`
+    )
+    .get(userId, courseName, date, endTime, startTime);
+  return Number(row?.count ?? 0) > 0;
+}
+
+export function findBookingById(bookingId) {
+  return (
+    db
+      .prepare(
+        `SELECT id, user_id, workstation_id, course_name, date, start_time, end_time
+         FROM bookings
+         WHERE id = ?`
+      )
+      .get(bookingId) || null
+  );
+}
+
+export function insertBooking({ userId, workstationId, date, startTime, endTime, courseName = 'General Lab' }) {
+  const info = db
+    .prepare(
+      `INSERT INTO bookings (user_id, workstation_id, course_name, date, start_time, end_time)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    .run(userId, workstationId, courseName, date, startTime, endTime);
+  return findBookingById(info.lastInsertRowid);
+}
+
+export function deleteBookingById(bookingId) {
+  const info = db.prepare(`DELETE FROM bookings WHERE id = ?`).run(bookingId);
+  return info.changes > 0;
+}
+
+export function clearAllBookings() {
+  db.exec(`DELETE FROM bookings`);
+}
+
+export { db };

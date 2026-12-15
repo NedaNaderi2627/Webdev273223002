@@ -4,6 +4,7 @@ import {
   findBookingById,
   deleteBookingById,
   countBookingsForCourseSlot,
+  hasUserBookingInSlot,
 } from '../data/bookings.js';
 
 export const DEFAULT_COURSE_CAPACITY = 15;
@@ -45,30 +46,38 @@ export function createBooking({
   courseName = 'General Lab',
   capacity = DEFAULT_COURSE_CAPACITY,
 }) {
-  const existing = listBookingsByWorkstationAndDate(workstationId, date);
-  const conflict = existing.some((row) =>
-    hasTimeOverlap(startTime, endTime, row.start_time, row.end_time)
-  );
+  const isCourseBooking = Boolean(courseName && courseName !== 'General Lab');
 
-  if (conflict) {
-    throw new BookingConflictError();
+  if (isCourseBooking && hasUserBookingInSlot({ userId, courseName, date, startTime, endTime })) {
+    throw new BookingConflictError('Time slot is already booked');
   }
 
-  const bookedForCourseSlot = countBookingsForCourseSlot({
-    courseName,
-    workstationId,
-    date,
-    startTime,
-    endTime,
-  });
-
-  if (bookedForCourseSlot >= capacity) {
-    throw new BookingConflictError(`No spots left for ${courseName} (${startTime}-${endTime}). Max is ${capacity}.`);
+  if (isCourseBooking) {
+    const bookedForCourseSlot = countBookingsForCourseSlot({
+      courseName,
+      date,
+      startTime,
+      endTime,
+    });
+    if (bookedForCourseSlot >= capacity) {
+      throw new BookingConflictError('Time slot is already booked');
+    }
+  } else {
+    const existing = listBookingsByWorkstationAndDate(workstationId, date);
+    const conflict = existing.some((row) =>
+      hasTimeOverlap(startTime, endTime, row.start_time, row.end_time)
+    );
+    if (conflict) {
+      throw new BookingConflictError();
+    }
   }
 
   try {
     const created = insertBooking({ userId, workstationId, date, startTime, endTime, courseName });
-    const remainingSpots = Math.max(0, capacity - (bookedForCourseSlot + 1));
+    const bookedAfter = isCourseBooking
+      ? countBookingsForCourseSlot({ courseName, date, startTime, endTime })
+      : 1;
+    const remainingSpots = Math.max(0, capacity - bookedAfter);
     return {
       ...created,
       capacity,
