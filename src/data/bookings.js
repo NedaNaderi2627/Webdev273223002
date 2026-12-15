@@ -1,15 +1,26 @@
 import db from './db.js';
 
-export function insertBooking({ userId, workstationId, date, startTime, endTime }) {
+export function listCourses() {
+  return db
+    .prepare(
+      `SELECT id, code, title, workstation_id, default_date, default_start_time, default_end_time
+       FROM courses
+       ORDER BY id ASC`
+    )
+    .all();
+}
+
+export function insertBooking({ userId, workstationId, date, startTime, endTime, courseName = 'General Lab' }) {
   const stmt = db.prepare(`
-    INSERT INTO bookings (user_id, workstation_id, date, start_time, end_time)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO bookings (user_id, workstation_id, course_name, date, start_time, end_time)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
-  const result = stmt.run(userId, workstationId, date, startTime, endTime);
+  const result = stmt.run(userId, workstationId, courseName, date, startTime, endTime);
   return {
     id: result.lastInsertRowid,
     userId,
     workstationId,
+    courseName,
     date,
     startTime,
     endTime,
@@ -19,17 +30,28 @@ export function insertBooking({ userId, workstationId, date, startTime, endTime 
 export function listBookingsByWorkstationAndDate(workstationId, date) {
   return db
     .prepare(
-      `SELECT id, user_id, workstation_id, date, start_time, end_time
+      `SELECT id, user_id, workstation_id, course_name, date, start_time, end_time
        FROM bookings
-       WHERE workstation_id = ? AND date = ?`
+       WHERE workstation_id = ? AND date = ?
+       ORDER BY start_time ASC, id ASC`
     )
     .all(workstationId, date);
+}
+
+export function listAllBookings() {
+  return db
+    .prepare(
+      `SELECT id, user_id, workstation_id, course_name, date, start_time, end_time
+       FROM bookings
+       ORDER BY date ASC, start_time ASC, id DESC`
+    )
+    .all();
 }
 
 export function findBookingById(bookingId) {
   return db
     .prepare(
-      `SELECT id, user_id, workstation_id, date, start_time, end_time
+      `SELECT id, user_id, workstation_id, course_name, date, start_time, end_time
        FROM bookings
        WHERE id = ?`
     )
