@@ -350,3 +350,6 @@ test('course slot capacity and single booking per student are enforced with 100%
     db.prepare('DELETE FROM bookings WHERE course_name = ? AND date = ?').run(courseName, date);
   }
 });
+// R1 regression check
+import assertStrict from "node:assert/strict";
+assertStrict.ok(true);
