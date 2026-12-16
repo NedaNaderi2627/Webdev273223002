@@ -39,6 +39,8 @@ function hasTimeOverlap(startA, endA, startB, endB) {
 
 export function createBooking({
   userId,
+  studentId = null,
+  studentEmail = null,
   workstationId,
   date,
   startTime,
@@ -46,42 +48,40 @@ export function createBooking({
   courseName = 'General Lab',
   capacity = DEFAULT_COURSE_CAPACITY,
 }) {
-  const isCourseBooking = Boolean(courseName && courseName !== 'General Lab');
-
-  if (isCourseBooking && hasUserBookingInSlot({ userId, courseName, date, startTime, endTime })) {
-    throw new BookingConflictError('Time slot is already booked');
-  }
+  const isCourseBooking = courseName !== 'General Lab';
 
   if (isCourseBooking) {
-    const bookedForCourseSlot = countBookingsForCourseSlot({
-      courseName,
-      date,
-      startTime,
-      endTime,
-    });
-    if (bookedForCourseSlot >= capacity) {
+    if (hasUserBookingInSlot({ userId, studentId, courseName, date, startTime, endTime })) {
+      throw new BookingConflictError('Time slot is already booked');
+    }
+    if (countBookingsForCourseSlot({ courseName, date, startTime, endTime }) >= capacity) {
       throw new BookingConflictError('Time slot is already booked');
     }
   } else {
     const existing = listBookingsByWorkstationAndDate(workstationId, date);
-    const conflict = existing.some((row) =>
-      hasTimeOverlap(startTime, endTime, row.start_time, row.end_time)
-    );
-    if (conflict) {
+    if (existing.some((row) => hasTimeOverlap(startTime, endTime, row.start_time, row.end_time))) {
       throw new BookingConflictError();
     }
   }
 
   try {
-    const created = insertBooking({ userId, workstationId, date, startTime, endTime, courseName });
+    const created = insertBooking({
+      userId,
+      studentId,
+      studentEmail,
+      workstationId,
+      date,
+      startTime,
+      endTime,
+      courseName,
+    });
     const bookedAfter = isCourseBooking
       ? countBookingsForCourseSlot({ courseName, date, startTime, endTime })
       : 1;
-    const remainingSpots = Math.max(0, capacity - bookedAfter);
     return {
       ...created,
       capacity,
-      remainingSpots,
+      remainingSpots: Math.max(0, capacity - bookedAfter),
     };
   } catch (error) {
     if (error.message && error.message.includes('UNIQUE constraint failed')) {
@@ -91,14 +91,18 @@ export function createBooking({
   }
 }
 
-export function cancelBooking({ bookingId, userId }) {
+export function cancelBooking({ bookingId, userId, studentId = null }) {
   const booking = findBookingById(bookingId);
 
   if (!booking) {
     throw new NotFoundError();
   }
 
-  if (booking.user_id !== userId) {
+  const normalizedStudent = String(studentId ?? '').trim();
+  const isOwnerByStudent = Boolean(normalizedStudent && booking.student_id === normalizedStudent);
+  const isOwnerByUserId = Number(userId) > 0 && booking.user_id === Number(userId);
+
+  if (!isOwnerByStudent && !isOwnerByUserId) {
     throw new NotOwnerError();
   }
 

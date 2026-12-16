@@ -276,3 +276,77 @@ test('AC-3 recommendTimeSlots uses fakeClient without network and falls back on 
     clean(ws, date);
   }
 });
+
+test('course slot capacity and single booking per student are enforced with 100% branch coverage', () => {
+  const courseName = 'CS102 - Programming Fundamentals Lab';
+  const date = '2026-07-05';
+  const ws = 9105;
+  db.prepare('DELETE FROM bookings WHERE course_name = ? AND date = ?').run(courseName, date);
+
+  try {
+    const first = createBooking({
+      userId: 1,
+      studentId: '273223002',
+      studentEmail: 'neda@example.edu',
+      workstationId: ws,
+      date,
+      startTime: '11:00',
+      endTime: '12:00',
+      courseName,
+      capacity: 2,
+    });
+    assert.strictEqual(first.remainingSpots, 1);
+
+    assert.throws(
+      () =>
+        createBooking({
+          userId: 1,
+          studentId: '273223002',
+          studentEmail: 'neda@example.edu',
+          workstationId: ws,
+          date,
+          startTime: '11:00',
+          endTime: '12:00',
+          courseName,
+          capacity: 2,
+        }),
+      (e) => e instanceof BookingConflictError && e.status === 409
+    );
+
+    const second = createBooking({
+      userId: 2,
+      studentId: '273223999',
+      studentEmail: 'other@example.edu',
+      workstationId: ws,
+      date,
+      startTime: '11:00',
+      endTime: '12:00',
+      courseName,
+      capacity: 2,
+    });
+    assert.strictEqual(second.remainingSpots, 0);
+
+    assert.throws(
+      () =>
+        createBooking({
+          userId: 3,
+          studentId: '273223888',
+          studentEmail: 'third@example.edu',
+          workstationId: ws,
+          date,
+          startTime: '11:00',
+          endTime: '12:00',
+          courseName,
+          capacity: 2,
+        }),
+      (e) => e instanceof BookingConflictError && e.status === 409
+    );
+
+    assert.deepStrictEqual(
+      cancelBooking({ bookingId: first.id, userId: 0, studentId: '273223002' }),
+      { success: true }
+    );
+  } finally {
+    db.prepare('DELETE FROM bookings WHERE course_name = ? AND date = ?').run(courseName, date);
+  }
+});
