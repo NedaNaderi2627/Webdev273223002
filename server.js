@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import db from './src/data/db.js';
 import { recommendTimeSlots } from './src/services/recommendations.js';
 import { createBooking, cancelBooking } from './src/services/bookings.js';
 import {
@@ -325,7 +326,12 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://localhost:${port}`);
 
   if (req.method === 'GET' && url.pathname === '/health') {
-    return sendJson(res, 200, { status: 'ok', db: 'ok' });
+    try {
+      db.prepare('SELECT 1 AS ok').get();
+      return sendJson(res, 200, { status: 'ok', db: 'ok' });
+    } catch {
+      return sendJson(res, 503, { status: 'error', db: 'unavailable' });
+    }
   }
   if (req.method === 'GET' && url.pathname === '/api/courses') {
     return sendJson(res, 200, { courses: listCourses() });

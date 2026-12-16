@@ -1,13 +1,5 @@
 import db from './db.js';
 
-const bookingColumns = db.prepare(`PRAGMA table_info(bookings)`).all();
-if (!bookingColumns.some((col) => col.name === 'student_id')) {
-  db.exec(`ALTER TABLE bookings ADD COLUMN student_id TEXT`);
-}
-if (!bookingColumns.some((col) => col.name === 'student_email')) {
-  db.exec(`ALTER TABLE bookings ADD COLUMN student_email TEXT`);
-}
-
 export function listCourses() {
   return db
     .prepare(
