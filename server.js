@@ -348,7 +348,7 @@ const htmlPage = `<!doctype html>
         <label for="auth-name">Full Name</label>
         <input id="auth-name" type="text" placeholder="Your name" />
         <label for="auth-student-id">Student ID</label>
-        <input id="auth-student-id" type="text" placeholder="e.g. 273223002" />
+        <input id="auth-student-id" type="text" placeholder="e.g. 273...12" />
       </div>
       <label for="auth-email">Email</label>
       <input id="auth-email" type="email" autocomplete="email" required />
